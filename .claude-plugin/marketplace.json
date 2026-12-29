@@ -1,0 +1,31 @@
+{
+  "name": "nextsmartship-plugin",
+  "owner": {
+    "name": "Julian Dickie",
+    "url": "https://github.com/juliandickie"
+  },
+  "metadata": {
+    "description": "NextSmartShip fulfillment for Claude Code"
+  },
+  "plugins": [
+    {
+      "name": "nextsmartship",
+      "source": "./",
+      "description": "Run NextSmartShip fulfillment under your own API credentials - bulk shipping from a CSV with live quotes and duplicate protection, plus every Open API endpoint.",
+      "author": {
+        "name": "Julian Dickie"
+      },
+      "homepage": "https://github.com/juliandickie/nextsmartship-plugin",
+      "repository": "https://github.com/juliandickie/nextsmartship-plugin",
+      "license": "MIT",
+      "keywords": [
+        "nextsmartship",
+        "fulfillment",
+        "3pl",
+        "shipping",
+        "ecommerce"
+      ],
+      "category": "productivity"
+    }
+  ]
+}

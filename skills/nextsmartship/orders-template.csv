@@ -1,0 +1,2 @@
+reference_number,first_name,last_name,company,phone,email,country_code,state_code,city,zip,address1,address2,sku,qty,warehouse_id,note,tags
+EXAMPLE-1001,Emily,Johnson,,+1 212 555 0100,emily@example.com,US,NY,New York,10118,350 Fifth Ave,Suite 2800,EXAMPLE-SKU,1,,,"gift, promo"
