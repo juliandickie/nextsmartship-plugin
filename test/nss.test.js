@@ -207,7 +207,7 @@ test('ids are escaped in the path', async () => {
 });
 
 test('accounts - private file, no guessing between two, no secret in errors', async () => {
-  assert.equal((await stat(path.join(dir, 'nextsmartship', 'accounts.json'))).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal((await stat(path.join(dir, 'nextsmartship', 'accounts.json'))).mode & 0o777, 0o600);
   await saveAccount('other', { client_id: 'id', client_secret: 'wrongsecret' }, env);
   assert.deepEqual(Object.keys(await readAccounts(env)), ['shop', 'other']);
   const unnamed = await nss('get-balance');
@@ -356,7 +356,7 @@ test('setup hides the secret, even when both values are pasted at once, and save
     assert.doesNotMatch(saved.screen, /good/);
   }
   assert.deepEqual((await readAccounts(env)).second, { client_id: 'my-id', client_secret: 'good' });
-  assert.equal((await stat(path.join(dir, 'nextsmartship', 'accounts.json'))).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal((await stat(path.join(dir, 'nextsmartship', 'accounts.json'))).mode & 0o777, 0o600);
 
   for (const name of ['--help', '-shop', 'two words', '__proto__', 'environment']) assert.match((await setup(name, '')).err, /short name/, name);
   io = { stdin: new PassThrough() };
