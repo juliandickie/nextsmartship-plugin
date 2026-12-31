@@ -424,7 +424,7 @@ test('a submit whose answer is unclear is unknown, because the parcel may be on 
 
 test('an option without a price is never the cheapest, and never submitted', async () => {
   const option = (route_id, total) => ({ warehouse_id: 1, route_id, channel_id: 1, route_name_en: `R${route_id}`, min_transit_days: 1, max_transit_days: 2, estimated_fee: { total } });
-  for (const none of [null, '', undefined]) {
+  for (const none of [null, '', undefined, true, ' ', [], 'free']) {
     mock.orders = []; mock.options = [option(1, none), option(2, 12)];
     const quotes = await quoted();
     assert.match(await readFile(quotes, 'utf8'), /R2.*12\.00/);
@@ -448,6 +448,8 @@ test('a lookup that cannot be trusted stops the order', async () => {
   }
   const page = (total) => ({ method: 'GET', route: '/transactions', json: { success: true, pagination: { total }, data: Array.from({ length: 100 }, (_, id) => ({ id })) } });
   mock.failNext = [page(150), page(151)];
+  assert.match((await nss('list-transactions', '--all')).err, /changed while it was read/);
+  mock.failNext = [page(200), page(200)]; // one left and one came, so the count is the same and a record is there twice
   assert.match((await nss('list-transactions', '--all')).err, /changed while it was read/);
   assert.deepEqual(mock.writes(), []);
 });
@@ -484,6 +486,9 @@ test('the secret goes to no other host, and into no message', async () => {
   mock.failNext = [{ method: 'POST', route: '/oauth/token', after: { status: 401, json: { error_description: 'bad form client_secret=good' } } }];
   const refused = await nss('get-balance');
   assert.match(refused.err, /client_secret=\*\*\*/);
+  await saveAccount('shop', { client_id: 'id', client_secret: 'a+b/c d=' }, env);
+  mock.failNext = [{ method: 'POST', route: '/oauth/token', after: { status: 401, json: { error_description: 'bad form client_secret=a%2Bb%2Fc+d%3D' } } }];
+  assert.match((await nss('get-balance')).err, /client_secret=\*\*\*/);
   await saveAccount('shop', { client_id: 'id\r', client_secret: 'good\r\n' }, env); // loaded from a Windows file
   assert.equal((await nss('get-balance')).code, 0);
 });
