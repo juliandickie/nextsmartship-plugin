@@ -27,6 +27,9 @@ export async function startMock() {
       const [{ status }] = mock.failNext.splice(failure, 1);
       if (status === 'drop') return req.socket.destroy();
       if (status === 'signed out') { mock.signedOut = true; return fail(401, 'UNAUTHORIZED', 'token expired'); }
+      if (status === 'redirect') { res.writeHead(302, { location: url.pathname }); return res.end(); }
+      if (status === 'short') return ok(null, 200, { pagination: { page: 1, page_size: 100, total: 1 } });
+      if (status === 'no number') return ok({}, 201);
       return fail(status, 'INTERNAL_ERROR', 'an unexpected error occurred', null);
     }
 

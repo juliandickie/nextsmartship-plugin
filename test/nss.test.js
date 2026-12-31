@@ -379,3 +379,26 @@ test('tracking queries are reads, a busy server is retried, and empty ids are re
   assert.match((await nss('bulk-status', await file('b.csv', 'reference_number,city\nA1,Rome\n,Oslo'))).err, /blank on line 3/);
   assert.equal(mock.requests.length, before);
 });
+
+test('a create that the API redirects, or answers without an order number, is never called created', async () => {
+  for (const status of ['redirect', 'no number']) {
+    mock.failNext = [{ method: 'POST', route: '/orders', status }];
+    const result = await nss('bulk-create', await file('o.csv', csv(row('A1'))), '--yes');
+    assert.equal(result.code, 1, status);
+    assert.equal(table(result.out)[0].result, status === 'redirect' ? 'failed' : 'unknown');
+    assert.equal(mock.requests.findLast((r) => r.route === '/orders').method, 'POST');
+  }
+});
+
+test('a lookup that gives fewer orders than it counts is an error, so nothing ships twice', async () => {
+  mock.failNext = [{ method: 'GET', route: '/orders', status: 'short' }];
+  const result = await nss('bulk-create', await file('o.csv', csv(row('A1'))), '--yes');
+  assert.match(table(result.out)[0].note, /gave 0 of 1/);
+  assert.equal(mock.writes().length, 0);
+});
+
+test('a blank or repeated filter is refused, because a blank one would list every order', async () => {
+  assert.match((await nss('list-orders', '--reference_number', '')).err, /--reference_number is empty/);
+  assert.match((await nss('list-orders', '--status', 'open', '--status', 'fulfilled')).err, /--status takes one value/);
+  assert.equal(mock.requests.length, 0);
+});
