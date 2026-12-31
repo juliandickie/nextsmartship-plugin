@@ -398,7 +398,8 @@ test('a lookup that gives fewer orders than it counts is an error, so nothing sh
 });
 
 test('a blank or repeated filter is refused, because a blank one would list every order', async () => {
-  assert.match((await nss('list-orders', '--reference_number', '')).err, /--reference_number is empty/);
+  for (const blank of ['', ' ']) assert.match((await nss('list-orders', '--reference_number', blank)).err, /--reference_number is empty/);
+  assert.match((await nss('list-inventory', '--product_id', '1', '--product_id', '')).err, /--product_id is empty/);
   assert.match((await nss('list-orders', '--status', 'open', '--status', 'fulfilled')).err, /--status takes one value/);
   assert.equal(mock.requests.length, 0);
 });
