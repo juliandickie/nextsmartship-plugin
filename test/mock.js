@@ -18,19 +18,24 @@ export async function startMock() {
     const url = new URL(req.url, 'http://mock');
     const route = url.pathname.replace('/api/2026-07-01', '');
     mock.requests.push({ method: req.method, route, query: url.searchParams, raw });
-    const send = (status, json) => { res.writeHead(status, { 'content-type': 'application/json' }); res.end(JSON.stringify(json)); };
+    let instead;
+    const send = (status, json) => { res.writeHead(instead?.status ?? status, { 'content-type': 'application/json', location: '/elsewhere' }); res.end(JSON.stringify(instead?.json ?? json)); };
     const ok = (data, status = 200, extra = {}) => send(status, { success: true, request_id: 'R1', ...extra, data });
     const fail = (status, code, message, fields) => send(status, { success: false, request_id: 'R1', error: { code, message, fields } });
 
     const failure = mock.failNext.findIndex((f) => f.method === req.method && f.route === route);
     if (failure !== -1) {
-      const [{ status }] = mock.failNext.splice(failure, 1);
+      const [{ status, after, json }] = mock.failNext.splice(failure, 1);
+      if (json) return send(200, json);
+      if (after) instead = after; // the work is done, and then the answer is this
+      else {
       if (status === 'drop') return req.socket.destroy();
       if (status === 'signed out') { mock.signedOut = true; return fail(401, 'UNAUTHORIZED', 'token expired'); }
       if (status === 'redirect') { res.writeHead(302, { location: url.pathname }); return res.end(); }
       if (status === 'short') return ok(null, 200, { pagination: { page: 1, page_size: 100, total: 1 } });
       if (status === 'no number') return ok({}, 201);
       return fail(status, 'INTERNAL_ERROR', 'an unexpected error occurred', null);
+      }
     }
 
     if (route === '/oauth/token') {

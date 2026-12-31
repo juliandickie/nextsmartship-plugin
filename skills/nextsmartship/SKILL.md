@@ -25,6 +25,8 @@ Everything goes through one command, `"${CLAUDE_PLUGIN_ROOT}/scripts/nss"`, writ
    "${CLAUDE_PLUGIN_ROOT}/scripts/nss" setup <account-name>
    ```
 
+   In Windows PowerShell, put `node` in front of it.
+
 3. Run `nss list-warehouses` and `nss get-balance` to prove that it works.
 
 ## Ship a spreadsheet of orders
