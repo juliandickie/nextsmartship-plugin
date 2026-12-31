@@ -451,6 +451,11 @@ test('a lookup that cannot be trusted stops the order', async () => {
   assert.match((await nss('list-transactions', '--all')).err, /changed while it was read/);
   mock.failNext = [page(200), page(200)]; // one left and one came, so the count is the same and a record is there twice
   assert.match((await nss('list-transactions', '--all')).err, /changed while it was read/);
+  const fees = Array.from({ length: 4 }, (_, i) => ({ order_number: 'WK1', amount: i }));
+  mock.failNext = [{ method: 'GET', route: '/transactions', json: { success: true, pagination: { total: 4 }, data: fees } }];
+  assert.equal((await nss('list-transactions', '--all')).code, 0);
+  mock.failNext = [{ method: 'GET', route: '/orders', json: { success: true, pagination: { total: 4 }, data: fees } }];
+  assert.match((await nss('list-orders', '--all')).err, /changed while it was read/);
   assert.deepEqual(mock.writes(), []);
 });
 
