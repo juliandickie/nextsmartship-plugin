@@ -1,7 +1,7 @@
 {
   "$schema": "https://json.schemastore.org/claude-code-plugin-manifest.json",
   "name": "nextsmartship",
-  "version": "0.1.0",
+  "version": "0.1.1",
   "description": "Run NextSmartShip fulfillment under your own API credentials - ship orders from a CSV with live quotes and duplicate protection, and reach every Open API endpoint for orders, products, stock, warehouses, tracking, fees, billing and webhooks. Supports several NextSmartShip accounts.",
   "author": {
     "name": "Julian Dickie"
