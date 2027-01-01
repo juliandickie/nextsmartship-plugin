@@ -1,6 +1,6 @@
 import { afterEach, beforeEach, test } from 'node:test';
 import assert from 'node:assert/strict';
-import { mkdtemp, rm, stat, writeFile } from 'node:fs/promises';
+import { mkdtemp, readFile, rm, stat, writeFile } from 'node:fs/promises';
 import os from 'node:os';
 import path from 'node:path';
 import { PassThrough } from 'node:stream';
@@ -38,6 +38,7 @@ test('ships a file from start to finish, and running any step again changes noth
 
   const dry = await nss('bulk-create', orders);
   assert.deepEqual(table(dry.out).map((r) => r.result), ['would create', 'would create']);
+  assert.match(dry.err, /Dry run, nothing was changed/);
   assert.equal(mock.writes().length, 0);
 
   const created = await nss('bulk-create', orders, '--yes');
@@ -207,7 +208,7 @@ test('ids are escaped in the path', async () => {
 });
 
 test('accounts - private file, no guessing between two, no secret in errors', async () => {
-  assert.equal((await stat(path.join(dir, 'nextsmartship', 'accounts.json'))).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal((await stat(path.join(dir, 'nextsmartship', 'accounts.json'))).mode & 0o777, 0o600);
   await saveAccount('other', { client_id: 'id', client_secret: 'wrongsecret' }, env);
   assert.deepEqual(Object.keys(await readAccounts(env)), ['shop', 'other']);
   const unnamed = await nss('get-balance');
@@ -356,7 +357,7 @@ test('setup hides the secret, even when both values are pasted at once, and save
     assert.doesNotMatch(saved.screen, /good/);
   }
   assert.deepEqual((await readAccounts(env)).second, { client_id: 'my-id', client_secret: 'good' });
-  assert.equal((await stat(path.join(dir, 'nextsmartship', 'accounts.json'))).mode & 0o777, 0o600);
+  if (process.platform !== 'win32') assert.equal((await stat(path.join(dir, 'nextsmartship', 'accounts.json'))).mode & 0o777, 0o600);
 
   for (const name of ['--help', '-shop', 'two words', '__proto__', 'environment']) assert.match((await setup(name, '')).err, /short name/, name);
   io = { stdin: new PassThrough() };
@@ -378,4 +379,121 @@ test('tracking queries are reads, a busy server is retried, and empty ids are re
   for (const id of ['', '.', '..']) assert.match((await nss('cancel-order', id, '--yes')).err, /empty or invalid <order_number>/);
   assert.match((await nss('bulk-status', await file('b.csv', 'reference_number,city\nA1,Rome\n,Oslo'))).err, /blank on line 3/);
   assert.equal(mock.requests.length, before);
+});
+
+test('a create that the API redirects, or answers without an order number, is never called created', async () => {
+  for (const status of ['redirect', 'no number']) {
+    mock.failNext = [{ method: 'POST', route: '/orders', status }];
+    const result = await nss('bulk-create', await file('o.csv', csv(row('A1'))), '--yes');
+    assert.equal(result.code, 1, status);
+    assert.equal(table(result.out)[0].result, 'unknown', status);
+    assert.equal(mock.requests.findLast((r) => r.route === '/orders').method, 'POST');
+  }
+});
+
+test('a lookup that gives fewer orders than it counts is an error, so nothing ships twice', async () => {
+  mock.failNext = [{ method: 'GET', route: '/orders', status: 'short' }];
+  const result = await nss('bulk-create', await file('o.csv', csv(row('A1'))), '--yes');
+  assert.match(table(result.out)[0].note, /gave 0 of 1/);
+  assert.equal(mock.writes().length, 0);
+});
+
+test('a blank or repeated filter is refused, because a blank one would list every order', async () => {
+  for (const blank of ['', ' ']) assert.match((await nss('list-orders', '--reference_number', blank)).err, /--reference_number is empty/);
+  assert.match((await nss('list-inventory', '--product_id', '1', '--product_id', '')).err, /--product_id is empty/);
+  assert.match((await nss('list-orders', '--status', 'open', '--status', 'fulfilled')).err, /--status takes one value/);
+  assert.equal(mock.requests.length, 0);
+});
+
+const quoted = async () => {
+  await nss('bulk-create', await file('o.csv', csv(row('A1'))), '--yes');
+  return file('q.csv', (await nss('bulk-quote', path.join(dir, 'o.csv'))).out);
+};
+
+test('a submit whose answer is unclear is unknown, because the parcel may be on its way', async () => {
+  for (const after of [{ status: 303 }, { status: 500, json: { error: { code: 'X', message: 'm', fields: { a: 1 } } } }, { status: 500, json: { error: { fields: [null] } } }, { status: 200, json: { data: {} } }]) {
+    mock.orders = [];
+    const quotes = await quoted();
+    mock.failNext = [{ method: 'POST', route: '/orders/WK1/fulfillments', after }];
+    const result = await nss('bulk-fulfill', quotes, '--yes');
+    assert.equal(mock.orders[0].status, 'requested');
+    assert.equal(table(result.out)[0].result, 'unknown', JSON.stringify(after));
+    assert.match(result.out, /may or may not have happened/);
+  }
+});
+
+test('an option without a price is never the cheapest, and never submitted', async () => {
+  const option = (route_id, total) => ({ warehouse_id: 1, route_id, channel_id: 1, route_name_en: `R${route_id}`, min_transit_days: 1, max_transit_days: 2, estimated_fee: { total } });
+  for (const none of [null, '', undefined, true, ' ', [], 'free']) {
+    mock.orders = []; mock.options = [option(1, none), option(2, 12)];
+    const quotes = await quoted();
+    assert.match(await readFile(quotes, 'utf8'), /R2.*12\.00/);
+    mock.options = [option(1, 5), option(2, none)];
+    assert.match(table((await nss('bulk-fulfill', quotes, '--yes')).out)[0].note, /has no price now/);
+    assert.equal(mock.orders[0].status, 'open');
+    mock.options = [option(1, none)];
+    assert.match((await nss('bulk-quote', path.join(dir, 'o.csv'))).out, /no shipping option has a price/);
+  }
+});
+
+test('a lookup that cannot be trusted stops the order', async () => {
+  const orders = await file('o.csv', csv(row('A1')));
+  for (const [json, why] of [
+    [{ success: true, pagination: {}, data: null }, /did not say how many/],
+    [{ success: true, data: null }, /did not say how many/],
+    [{ success: true, pagination: { total: 1 }, data: [{ reference_number: 'A10', order_number: 'WK9', status: 'open' }] }, /asked for order A1 and got A10/],
+  ]) {
+    mock.failNext = [{ method: 'GET', route: '/orders', json }];
+    assert.match(table((await nss('bulk-create', orders, '--yes')).out)[0].note, why);
+  }
+  const page = (total) => ({ method: 'GET', route: '/transactions', json: { success: true, pagination: { total }, data: Array.from({ length: 100 }, (_, id) => ({ id })) } });
+  mock.failNext = [page(150), page(151)];
+  assert.match((await nss('list-transactions', '--all')).err, /changed while it was read/);
+  mock.failNext = [page(200), page(200)]; // one left and one came, so the count is the same and a record is there twice
+  assert.match((await nss('list-transactions', '--all')).err, /changed while it was read/);
+  const fees = Array.from({ length: 4 }, (_, i) => ({ order_number: 'WK1', amount: i }));
+  mock.failNext = [{ method: 'GET', route: '/transactions', json: { success: true, pagination: { total: 4 }, data: fees } }];
+  assert.equal((await nss('list-transactions', '--all')).code, 0);
+  mock.failNext = [{ method: 'GET', route: '/orders', json: { success: true, pagination: { total: 4 }, data: fees } }];
+  assert.match((await nss('list-orders', '--all')).err, /changed while it was read/);
+  assert.deepEqual(mock.writes(), []);
+});
+
+test('create-order needs a real reference and an order number', async () => {
+  const create = (reference_number) => nss('create-order', '--data', JSON.stringify({ reference_number, items: [] }), '--yes');
+  for (const blank of ['', '  ', undefined]) assert.match((await create(blank)).err, /reference_number is required/);
+  assert.equal((await create('A1')).code, 0);
+  assert.match((await create(' a1 ')).err, /already has order WK1/);
+  await create(' A2 ');
+  assert.equal(mock.orders[1].reference_number, 'A2');
+  mock.failNext = [{ method: 'POST', route: '/orders', status: 'no number' }];
+  assert.match((await create('B1')).err, /no order number.*may or may not/);
+  await writeFile(path.join(dir, 'latin.json'), Buffer.from('{"reference_number":"Ren\xe9"}', 'latin1'));
+  assert.match((await nss('create-order', '--data', path.join(dir, 'latin.json'), '--yes')).err, /not UTF-8/);
+});
+
+test('no single write is sent twice, and a blank id is refused', async () => {
+  await quoted();
+  for (const [name, route, ...more] of [['fulfill-order', '/orders/WK1/fulfillments', '--data', '{"route_id":15,"channel_id":492}'], ['cancel-order', '/orders/WK1/cancellations'], ['update-order', '/orders/WK1', '--data', '{"note":"x"}']]) {
+    const method = name === 'update-order' ? 'PATCH' : 'POST';
+    mock.failNext = [{ method, route, status: 503 }, { method, route, status: 503 }];
+    mock.requests.length = 0;
+    assert.match((await nss(name, 'WK1', ...more, '--yes')).err, /may or may not/, name);
+    assert.equal(mock.writes().length, 1, name);
+  }
+  assert.match((await nss('cancel-order', ' ', '--yes')).err, /empty or invalid/);
+});
+
+test('the secret goes to no other host, and into no message', async () => {
+  mock.failNext = [{ method: 'POST', route: '/oauth/token', after: { status: 307 } }];
+  assert.match((await nss('get-balance')).err, /sign-in is not working \(HTTP 307\)/);
+  assert.ok(!mock.requests.some((r) => r.route === '/elsewhere'));
+  mock.failNext = [{ method: 'POST', route: '/oauth/token', after: { status: 401, json: { error_description: 'bad form client_secret=good' } } }];
+  const refused = await nss('get-balance');
+  assert.match(refused.err, /client_secret=\*\*\*/);
+  await saveAccount('shop', { client_id: 'id', client_secret: 'a+b/c d=' }, env);
+  mock.failNext = [{ method: 'POST', route: '/oauth/token', after: { status: 401, json: { error_description: 'bad form client_secret=a%2Bb%2Fc+d%3D' } } }];
+  assert.match((await nss('get-balance')).err, /client_secret=\*\*\*/);
+  await saveAccount('shop', { client_id: 'id\r', client_secret: 'good\r\n' }, env); // loaded from a Windows file
+  assert.equal((await nss('get-balance')).code, 0);
 });
